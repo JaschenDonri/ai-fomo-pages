@@ -1,0 +1,74 @@
+name: Publish the AI archive
+on:
+  push:
+    branches: [main]
+    paths: ['public/**', '.github/workflows/pages.yml']
+  schedule:
+    - cron: '27 4 * * *'
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: ai-fomo-pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Prepare the public edition
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p _site
+          if [[ "$EVENT" == push && -s public/index.html ]]; then
+            cp public/index.html _site/index.html
+          else
+            curl --fail --silent --show-error --max-time 45 --max-filesize 6291456 https://what-remains-ai-archive.closedcity5.chatgpt.site/ -o _site/index.html
+          fi
+          python3 - <<'PY'
+          from pathlib import Path
+          import base64, hashlib, re
+          p=Path('_site/index.html')
+          html=p.read_text(encoding='utf-8')
+          assert '<title>AI FOMO 减压站 · AI 进展档案</title>' in html
+          for key in ('rules','history','today','topics','apps','updates','tech-board','archive-maintenance'):
+              assert f'id="{key}"' in html, key
+          assert '<form' not in html.lower()
+          scripts=re.findall(r'<script>(.*?)</script>',html,re.S)
+          hashes=['sha256-'+base64.b64encode(hashlib.sha256(x.encode()).digest()).decode() for x in scripts]
+          assert hashes == ['sha256-v0oiNSTkC3fDBL7GfhIiz1UfFIgM9Cxp3ARlWOEcB7E=','sha256-/f9aqiTZ2H6wnx2U1TD2SQh9TCHNcv2G172DpWWFM/M=','sha256-5ly8ANg3Rtz6SQH1BkSQ10sWHnS4RHwHqxCpwwwgguE=','sha256-Jqv7bXRFUAXUPP9XhwC4cggsq2XROCKNZqxoB3RcbEQ=']
+          policy="default-src 'none'; script-src "+" ".join("'"+x+"'" for x in hashes)+"; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'"
+          tag='<meta charset="utf-8">'
+          assert html.count(tag)==1
+          p.write_text(html.replace(tag,tag+'<meta http-equiv="Content-Security-Policy" content="'+policy+'">',1),encoding='utf-8')
+          PY
+          for name in LICENSE NOTICE; do
+            if [[ -f public/${name}-echarts.txt ]]; then
+              cp "public/${name}-echarts.txt" "_site/${name}-echarts.txt"
+            else
+              curl -fsS --max-time 30 "https://raw.githubusercontent.com/apache/echarts/5.6.0/${name}" -o "_site/${name}-echarts.txt"
+            fi
+          done
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: pages
+        uses: actions/deploy-pages@v4
