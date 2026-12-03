@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-VmM576MRnlflUQzQc2RPKEM8d04mpTGSLQRMIeequt0='; style-src 'sha256-08BlSlepkCO2iWTyG+3Ni2Cyta8IRucwbL0fPNTepc0='; connect-src https://what-remains-ai-archive.closedcity5.chatgpt.site/api/reader-admin; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>站主后台 · AI FOMO 减压站</title>
+<style>
+:root{color-scheme:dark;--bg:#080d13;--panel:#101a23;--line:#2d3e49;--text:#e7eef2;--muted:#a8b8c5;--mint:#7cdfca;font:16px/1.6 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--text)}
+*{box-sizing:border-box}body{margin:0}main{max-width:1040px;margin:auto;padding:0 clamp(16px,4vw,44px) 40px}h1,h2,p{margin:0}h1{font:500 clamp(30px,5vw,46px)/1.2 Georgia,"Songti SC",serif}h2{font:500 22px/1.35 Georgia,"Songti SC",serif}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid var(--line);min-height:64px}.top a{color:var(--mint);text-decoration:none}.top a:hover{text-decoration:underline}
+button,input,select{font:inherit;color:var(--text);background:var(--bg);border:1px solid #576a77;border-radius:4px;min-height:42px;padding:6px 10px}button{cursor:pointer}button:disabled{cursor:default;opacity:.55}:focus-visible{outline:2px solid var(--mint);outline-offset:3px}
+[hidden]{display:none!important}.login{max-width:430px;margin:clamp(40px,9vh,100px) auto;padding:clamp(20px,4vw,34px);border:1px solid var(--line);background:var(--panel);border-radius:6px}
+.login h1{font-size:32px}.login p{margin:9px 0 22px;color:var(--muted)}label{display:grid;gap:5px;font-size:14px;color:var(--muted)}.login form{display:grid;gap:15px}.login button{background:var(--mint);color:#0a2724;border-color:var(--mint);font-weight:600}
+#status{margin:14px 0;color:var(--mint);overflow-wrap:anywhere}#status:empty{display:none}.pagehead{display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:12px;margin:28px 0 18px}.period{color:var(--muted);font-size:14px}
+.filters,.pager{display:flex;gap:10px;flex-wrap:wrap;align-items:end}.filters label{min-width:8rem}.filters button{color:var(--mint)}#results{margin-top:22px}
+.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line)}.metrics div{padding:13px;background:var(--panel);color:var(--muted);font-size:14px}.metrics strong{display:block;color:var(--text);font:500 27px/1.5 ui-monospace,monospace;font-variant-numeric:tabular-nums}
+section.block{margin:26px 0}section.block>h2{margin-bottom:10px}table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}th,td{border-bottom:1px solid var(--line);padding:8px 6px;text-align:right}th{color:var(--muted);font-weight:500}th:first-child,td:first-child{text-align:left}
+details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer}summary:focus-visible{outline-offset:0}.person summary{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px}.person summary::before{content:'▸';color:var(--mint)}.person[open] summary::before{content:'▾'}.who{font-weight:600;flex:1 1 240px;overflow-wrap:anywhere}
+.person-summary,.person p,.pager span,.note{font-size:14px;color:var(--muted)}.person p{margin-top:4px}.breakdown{margin:8px 0;padding:4px 12px;border-left:2px solid var(--line)}.pager{margin-top:12px;align-items:center}.note{margin-top:12px}
+@media(max-width:620px){.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.filters{gap:8px}.filters label{min-width:6rem}.filters select{max-width:100%}.person summary{gap:4px 8px}.person-summary{flex-basis:100%;padding-left:18px}th,td{padding:6px 2px;font-size:12px}}
+</style>
+<script defer src="report.js" integrity="sha256-VmM576MRnlflUQzQc2RPKEM8d04mpTGSLQRMIeequt0="></script>
+</head>
+<body>
+<main>
+<nav class="top"><a href="../">← AI FOMO 减压站</a><button id="logout" type="button" hidden>退出后台</button></nav>
+<div id="login" class="login">
+  <h1>站主后台</h1><p>使用已绑定的站内用户名和密码查看访问统计。</p>
+  <form id="access"><label>用户名<input id="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+    <label>密码<input id="password" type="password" autocomplete="current-password" required></label>
+    <button id="submit" type="submit" disabled>登录后台</button></form>
+</div>
+<div id="report" hidden>
+  <div class="pagehead"><h1>访问统计</h1><span id="period" class="period"></span></div>
+  <div class="filters">
+    <label>时间范围<select id="days"><option value="7">最近 7 天</option><option value="30">最近 30 天</option></select></label>
+    <label>访问范围<select id="audience"><option value="all">全部访问</option><option value="external">不含我的访问</option><option value="owner">我的账号</option><option value="others">其他账号</option><option value="anon">匿名访问</option></select></label>
+    <button id="refresh" type="button">刷新</button>
+  </div>
+</div>
+<p id="status" role="status" aria-live="polite"></p>
+<div id="results"></div>
+<noscript>请启用 JavaScript 以登录并读取访问统计。</noscript>
+</main>
+</body>
+</html>

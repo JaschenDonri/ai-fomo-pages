@@ -7,6 +7,7 @@ from html import escape
 from html.parser import HTMLParser
 import json
 import os
+import re
 from pathlib import Path
 import ssl
 import tempfile
@@ -16,7 +17,8 @@ PUBLIC = Path(__file__).resolve().parent / "public"
 ORIGIN = "https://what-remains-ai-archive.closedcity5.chatgpt.site/"
 VISITS_URL = ORIGIN + "api/visits"
 ACCOUNT_URL = ORIGIN + "api/account"
-OWNER_URL = ORIGIN + "admin/visits"
+ADMIN_API = ORIGIN + "api/reader-admin"
+ADMIN_PAGE = "https://jaschendonri.github.io/ai-fomo-pages/admin/"
 TITLE = "AI FOMO 减压站 · AI 进展档案"
 SECTIONS = {"rules", "history", "today", "topics", "apps", "updates"}
 MAX_BYTES = 6 * 1024 * 1024
@@ -26,7 +28,7 @@ APPROVED_SCRIPTS = (
     "sha256-/f9aqiTZ2H6wnx2U1TD2SQh9TCHNcv2G172DpWWFM/M=",
     "sha256-5ly8ANg3Rtz6SQH1BkSQ10sWHnS4RHwHqxCpwwwgguE=",
     "sha256-Jqv7bXRFUAXUPP9XhwC4cggsq2XROCKNZqxoB3RcbEQ=",
-    "sha256-t4bkh/QDbuqAOse8M0t+cHgpgscRegx8cH//uSSMT+o=",
+    "sha256-Ono0z5WFOjHp6+6J8+33BR9KgMs1aFXyPBGheiAPgw0=",
 )
 
 
@@ -102,10 +104,6 @@ class Archive(HTMLParser):
         self.titles = []
         self.models = []
         self.policy = []
-        self.in_footer = False
-        self.footer_href = None
-        self.footer_label = []
-        self.owner_links = []
         self.in_dialog = False
         self.in_reader_form = False
         self.reader_fields = Counter()
@@ -122,11 +120,11 @@ class Archive(HTMLParser):
         if tag == "section" and ident:
             self.sections[ident] += 1
         self.classes.update((attrs.get("class") or "").split())
-        if tag == "footer":
-            self.in_footer = "foot" in (attrs.get("class") or "").split()
-        if tag == "a" and self.in_footer:
-            self.footer_href = attrs.get("href")
-            self.footer_label = []
+        if ident == "reader-owner-tools":
+            require(self.in_dialog and tag == "div", "Owner controls must be inside the account dialog")
+        if tag == "a":
+            require(attrs.get("href") not in {ADMIN_PAGE, ORIGIN + "admin/visits"},
+                    "Public homepage must not pre-render an owner link")
         require(tag not in {"base", "iframe", "frame", "object", "embed", "textarea"},
                 f"Unexpected element: {tag}")
         require(not any(k.startswith("on") or k.startswith("form") or k in {"srcdoc", "action", "ping"} for k in attrs),
@@ -177,8 +175,6 @@ class Archive(HTMLParser):
                     require(not attrs, "Unexpected executable script attributes")
 
     def handle_data(self, data):
-        if self.footer_href is not None:
-            self.footer_label.append(data)
         if self.capture:
             self.body.append(data)
 
@@ -189,12 +185,6 @@ class Archive(HTMLParser):
         if tag == "dialog":
             require(self.in_dialog and not self.in_reader_form, "Mismatched reader form")
             self.in_dialog = False
-        if tag == "a" and self.footer_href is not None:
-            if "".join(self.footer_label).strip() == "站主后台":
-                self.owner_links.append(self.footer_href)
-            self.footer_href = None
-        if tag == "footer":
-            self.in_footer = False
         if tag not in ("title", "script") or not self.capture:
             return
         body = "".join(self.body)
@@ -210,7 +200,8 @@ class Archive(HTMLParser):
 def inspect(text):
     archive = Archive(text)
     require(archive.titles == [TITLE], "Homepage title does not match")
-    require(archive.owner_links == [OWNER_URL], "Footer needs one direct link to the protected owner dashboard")
+    require(archive.ids["reader-owner-tools"] == 1 and '<div id="reader-owner-tools"></div>' in text,
+            "The anonymous owner-controls slot must be empty")
     require(not archive.in_dialog and not archive.in_reader_form and
             archive.reader_fields == {"reader-name": 1, "reader-password": 1} and
             all(archive.ids[id_] == 1 for id_ in ("reader-account", "reader-form", "reader-name",
@@ -271,6 +262,27 @@ def fetch_public():
     return data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
 
 
+def validate_admin():
+    # The admin shell is repository-owned. It never comes from the upstream mirror fetch.
+    shell = (PUBLIC / "admin/index.html").read_text(encoding="utf-8")
+    client = (PUBLIC / "admin/report.js").read_text(encoding="utf-8")
+    styles = re.findall(r"<style>(.*?)</style>", shell, re.S)
+    require(len(styles) == 1, "Expected one dashboard stylesheet")
+    script = script_hash(client)
+    css = script_hash(styles[0])
+    expected = (f"default-src 'none'; script-src '{script}'; style-src '{css}'; "
+                f"connect-src {ADMIN_API}; base-uri 'none'; form-action 'none'")
+    require(re.findall(r'<meta http-equiv="Content-Security-Policy" content="([^"]*)">', shell) == [expected],
+            "Admin shell must use the pinned local script, style and the precise read-only endpoint")
+    require(re.findall(r'<script\b[^>]*>.*?</script>', shell, re.I | re.S) ==
+            [f'<script defer src="report.js" integrity="{script}"></script>'],
+            "Admin script or integrity differs")
+    require('<div id="results"></div>' in shell and '<div id="report" hidden>' in shell
+            and len(re.findall(r'<input\b', shell, re.I)) == 2
+            and not re.search(r'<input\b[^>]*\b(?:value|name)=', shell, re.I),
+            "Dashboard must start with an empty login and an empty private report")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
@@ -280,10 +292,12 @@ def main():
     path = PUBLIC / "index.html"
     for notice in ("LICENSE-echarts.txt", "NOTICE-echarts.txt"):
         require((PUBLIC / notice).is_file(), f"Missing ECharts {notice}")
-    expected = {"index.html", ".nojekyll", "LICENSE-echarts.txt", "NOTICE-echarts.txt"}
+    expected = {"index.html", ".nojekyll", "LICENSE-echarts.txt", "NOTICE-echarts.txt",
+                "admin/index.html", "admin/report.js"}
     require(not any(p.is_symlink() for p in PUBLIC.rglob("*")), "Unexpected symlink in public/")
     require({p.relative_to(PUBLIC).as_posix() for p in PUBLIC.rglob("*") if p.is_file()} == expected,
             "Unexpected files in public/")
+    validate_admin()
     if args.refresh or args.from_file:
         if args.from_file:
             require(args.from_file.stat().st_size <= MAX_BYTES, "Homepage exceeds size limit")
@@ -300,7 +314,7 @@ def main():
             name.unlink(missing_ok=True)
     current = path.read_text(encoding="utf-8")
     require(current == prepare(current), "Repository snapshot must include only approved scripts and one mirror policy")
-    print("Validated six archive sections, the empty reader form, pinned scripts and both allowed API paths.")
+    print("Validated the archive, owner-only account controls, separate empty report shell and scoped CSPs.")
 
 
 if __name__ == "__main__":
