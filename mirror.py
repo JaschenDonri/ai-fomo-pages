@@ -14,10 +14,18 @@ from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_ope
 
 PUBLIC = Path(__file__).resolve().parent / "public"
 ORIGIN = "https://what-remains-ai-archive.closedcity5.chatgpt.site/"
+VISITS_URL = ORIGIN + "api/visits"
 TITLE = "AI FOMO 减压站 · AI 进展档案"
 SECTIONS = {"rules", "history", "today", "topics", "apps", "updates"}
 MAX_BYTES = 6 * 1024 * 1024
 POLICY_ID = "mirror-content-policy"
+APPROVED_SCRIPTS = (
+    "sha256-v0oiNSTkC3fDBL7GfhIiz1UfFIgM9Cxp3ARlWOEcB7E=",
+    "sha256-/f9aqiTZ2H6wnx2U1TD2SQh9TCHNcv2G172DpWWFM/M=",
+    "sha256-5ly8ANg3Rtz6SQH1BkSQ10sWHnS4RHwHqxCpwwwgguE=",
+    "sha256-Jqv7bXRFUAXUPP9XhwC4cggsq2XROCKNZqxoB3RcbEQ=",
+    "sha256-wGbWnt0kj/Xo9H/A2L42I3sDPWK/J0dPUg7AgyJnGMI=",
+)
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -28,6 +36,58 @@ class NoRedirect(HTTPRedirectHandler):
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def script_hash(body):
+    return "sha256-" + base64.b64encode(hashlib.sha256(body.encode()).digest()).decode()
+
+
+class MirrorMarkup(HTMLParser):
+    """Remove hosting-only scripts and existing CSP tags, preserving all other bytes."""
+    def __init__(self, text):
+        super().__init__()
+        self.text = text
+        self.line_starts = [0]
+        for index, char in enumerate(text):
+            if char == "\n":
+                self.line_starts.append(index + 1)
+        self.omit = []
+        self.script = None
+        self.feed(text)
+        self.close()
+        require(self.script is None, "Unterminated script")
+
+    def source_offset(self):
+        line, column = self.getpos()
+        return self.line_starts[line - 1] + column
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "script":
+            start = self.source_offset()
+            self.script = start, start + len(self.get_starttag_text()), attrs
+        elif tag == "meta" and (attrs.get("http-equiv") or "").lower() == "content-security-policy":
+            start = self.source_offset()
+            self.omit.append((start, start + len(self.get_starttag_text())))
+
+    def handle_endtag(self, tag):
+        if tag != "script" or self.script is None:
+            return
+        start, body_start, attrs = self.script
+        end = self.source_offset()
+        model = attrs.get("id") == "archive-data" and attrs.get("type") == "application/json"
+        if not model and (attrs or script_hash(self.text[body_start:end]) not in APPROVED_SCRIPTS):
+            self.omit.append((start, self.text.index(">", end) + 1))
+        self.script = None
+
+    def cleaned(self):
+        chunks = []
+        offset = 0
+        for start, end in self.omit:
+            chunks.append(self.text[offset:start])
+            offset = end
+        chunks.append(self.text[offset:])
+        return "".join(chunks)
 
 
 class Archive(HTMLParser):
@@ -93,8 +153,7 @@ class Archive(HTMLParser):
         elif self.capture == "model":
             self.models.append(json.loads(body))
         else:
-            checksum = hashlib.sha256(body.encode()).digest()
-            self.scripts.append("sha256-" + base64.b64encode(checksum).decode())
+            self.scripts.append(script_hash(body))
         self.capture = None
 
 
@@ -123,19 +182,17 @@ def inspect(text):
     return archive
 
 
-def policy(hashes):
-    scripts = " ".join("'" + item + "'" for item in hashes)
+def policy():
+    scripts = " ".join("'" + item + "'" for item in APPROVED_SCRIPTS)
     return ("default-src 'none'; script-src " + scripts + "; style-src 'unsafe-inline'; "
-            "img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'")
+            "img-src data:; font-src data:; connect-src " + VISITS_URL + "; form-action 'none'; base-uri 'none'")
 
 
-def prepare(text, approved):
+def prepare(text):
+    text = MirrorMarkup(text).cleaned()
     page = inspect(text)
-    require(page.scripts == approved, "Inline program changed; review and update the repository seed")
-    csp = policy(approved)
-    if page.policy:
-        require(page.policy == [csp], "Unexpected mirror security policy")
-        return text
+    require(tuple(page.scripts) == APPROVED_SCRIPTS, "Inline program changed; review its source and digest")
+    csp = policy()
     charset = '<meta charset="utf-8">'
     require(text.count(charset) == 1, "Missing unique encoding declaration")
     meta = '<meta id="' + POLICY_ID + '" http-equiv="Content-Security-Policy" content="' + escape(csp, quote=True) + '">'
@@ -159,20 +216,22 @@ def fetch_public():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--refresh", action="store_true", help="Check and package the anonymous public homepage")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--refresh", action="store_true", help="Check and package the anonymous public homepage")
+    mode.add_argument("--from-file", type=Path, help="Check and package an HTML build from the archive source")
     args = parser.parse_args()
     path = PUBLIC / "index.html"
-    current = path.read_text(encoding="utf-8")
-    seed = inspect(current)
-    require(seed.policy == [policy(seed.scripts)], "Repository seed is missing its offline policy")
     for notice in ("LICENSE-echarts.txt", "NOTICE-echarts.txt"):
         require((PUBLIC / notice).is_file(), f"Missing ECharts {notice}")
     expected = {"index.html", ".nojekyll", "LICENSE-echarts.txt", "NOTICE-echarts.txt"}
     require(not any(p.is_symlink() for p in PUBLIC.rglob("*")), "Unexpected symlink in public/")
     require({p.relative_to(PUBLIC).as_posix() for p in PUBLIC.rglob("*") if p.is_file()} == expected,
             "Unexpected files in public/")
-    if args.refresh:
-        accepted = prepare(fetch_public(), seed.scripts)
+    if args.refresh or args.from_file:
+        if args.from_file:
+            require(args.from_file.stat().st_size <= MAX_BYTES, "Homepage exceeds size limit")
+        raw = args.from_file.read_text(encoding="utf-8") if args.from_file else fetch_public()
+        accepted = prepare(raw)
         tmp = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=PUBLIC, delete=False)
         name = Path(tmp.name)
         try:
@@ -182,7 +241,9 @@ def main():
             os.replace(name, path)
         finally:
             name.unlink(missing_ok=True)
-    print("Validated six archive sections and the standalone page.")
+    current = path.read_text(encoding="utf-8")
+    require(current == prepare(current), "Repository snapshot must include only approved scripts and one mirror policy")
+    print("Validated six archive sections, approved scripts and the visits-only connect policy.")
 
 
 if __name__ == "__main__":
