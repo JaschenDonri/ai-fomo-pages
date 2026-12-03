@@ -1,11 +1,10 @@
-"""Publish a standalone copy of the archive, using only its public HTTPS homepage."""
+"""Publish only the guest preview and the empty admin shell to GitHub Pages."""
 import argparse
 import base64
 from collections import Counter
 import hashlib
 from html import escape
 from html.parser import HTMLParser
-import json
 import os
 import re
 from pathlib import Path
@@ -17,19 +16,24 @@ PUBLIC = Path(__file__).resolve().parent / "public"
 ORIGIN = "https://what-remains-ai-archive.closedcity5.chatgpt.site/"
 VISITS_URL = ORIGIN + "api/visits"
 ACCOUNT_URL = ORIGIN + "api/account"
+READER_CONTENT_URL = ORIGIN + "api/reader-content"
 ADMIN_API = ORIGIN + "api/reader-admin"
 ADMIN_PAGE = "https://jaschendonri.github.io/ai-fomo-pages/admin/"
 TITLE = "AI FOMO 减压站 · AI 进展档案"
 SECTIONS = {"rules", "history", "today", "topics", "apps", "updates"}
 MAX_BYTES = 6 * 1024 * 1024
 POLICY_ID = "mirror-content-policy"
-APPROVED_SCRIPTS = (
+MEMBER_ONLY_SCRIPTS = (
     "sha256-v0oiNSTkC3fDBL7GfhIiz1UfFIgM9Cxp3ARlWOEcB7E=",
-    "sha256-/f9aqiTZ2H6wnx2U1TD2SQh9TCHNcv2G172DpWWFM/M=",
+    "sha256-fXAVsXmOp5fW8Qjc/6PvhXcRQm09igV3Xu9NWoCUo1U=",
     "sha256-5ly8ANg3Rtz6SQH1BkSQ10sWHnS4RHwHqxCpwwwgguE=",
     "sha256-Jqv7bXRFUAXUPP9XhwC4cggsq2XROCKNZqxoB3RcbEQ=",
-    "sha256-Ono0z5WFOjHp6+6J8+33BR9KgMs1aFXyPBGheiAPgw0=",
 )
+
+# Both editions share the account client. The guest seed contains none of the four
+# member-only scripts; their digests let the authenticated document initialize.
+PREVIEW_SCRIPTS = ("sha256-jlpYDkvNDDmp6nlp5G7MNHY6lbCbAwXCXkxDmZkDg44=",)
+APPROVED_SCRIPTS = MEMBER_ONLY_SCRIPTS + PREVIEW_SCRIPTS
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -79,8 +83,11 @@ class MirrorMarkup(HTMLParser):
             return
         start, body_start, attrs = self.script
         end = self.source_offset()
-        model = attrs.get("id") == "archive-data" and attrs.get("type") == "application/json"
-        if not model and (attrs or script_hash(self.text[body_start:end]) not in APPROVED_SCRIPTS):
+        require(attrs.get("id") != "archive-data" and attrs.get("type", "").lower() != "application/json",
+                "Archive data blobs cannot be published in a guest seed")
+        checksum = script_hash(self.text[body_start:end])
+        require(checksum not in MEMBER_ONLY_SCRIPTS, "A member-edition build cannot be used as a public seed")
+        if attrs or checksum not in PREVIEW_SCRIPTS:
             self.omit.append((start, self.text.index(">", end) + 1))
         self.script = None
 
@@ -102,7 +109,10 @@ class Archive(HTMLParser):
         self.classes = Counter()
         self.scripts = []
         self.titles = []
-        self.models = []
+        self.guest_html = 0
+        self.guest_body = 0
+        self.section = None
+        self.articles = Counter()
         self.policy = []
         self.in_dialog = False
         self.in_reader_form = False
@@ -117,15 +127,26 @@ class Archive(HTMLParser):
         attrs = dict(attrs)
         ident = attrs.get("id", "")
         self.ids[ident] += 1
-        if tag == "section" and ident:
+        if tag == "html":
+            require(attrs.get("data-edition") == "guest", "Expected the guest edition")
+            self.guest_html += 1
+        if tag == "body":
+            require(attrs.get("data-reader-view") == "preview", "Missing the guest-reader marker")
+            self.guest_body += 1
+        if tag == "section":
+            require(self.section is None and ident in SECTIONS, "Unexpected guest section")
             self.sections[ident] += 1
+            self.section = ident
+        if tag == "article":
+            require(self.section in {"history", "today", "apps", "updates"}, "Unexpected guest article")
+            self.articles[self.section] += 1
         self.classes.update((attrs.get("class") or "").split())
         if ident == "reader-owner-tools":
             require(self.in_dialog and tag == "div", "Owner controls must be inside the account dialog")
         if tag == "a":
             require(attrs.get("href") not in {ADMIN_PAGE, ORIGIN + "admin/visits"},
                     "Public homepage must not pre-render an owner link")
-        require(tag not in {"base", "iframe", "frame", "object", "embed", "textarea"},
+        require(tag not in {"base", "iframe", "frame", "object", "embed", "textarea", "template", "pre"},
                 f"Unexpected element: {tag}")
         require(not any(k.startswith("on") or k.startswith("form") or k in {"srcdoc", "action", "ping"} for k in attrs),
                 "Unexpected inline handler or form target")
@@ -165,20 +186,21 @@ class Archive(HTMLParser):
             else:
                 require(not self.in_dialog and ident == "today-query" and attrs.get("type") == "search",
                         "Unexpected input outside the reader form")
+        if tag == "details":
+            require(ident == "preview-privacy" and "data-reader-public" in attrs, "Unexpected private details in preview")
         if tag in ("title", "script"):
             self.capture = tag
             self.body = []
             if tag == "script":
-                if ident == "archive-data" and attrs.get("type") == "application/json":
-                    self.capture = "model"
-                else:
-                    require(not attrs, "Unexpected executable script attributes")
+                require(not attrs, "Unexpected script or data in guest preview")
 
     def handle_data(self, data):
         if self.capture:
             self.body.append(data)
 
     def handle_endtag(self, tag):
+        if tag == "section":
+            self.section = None
         if tag == "form":
             require(self.in_reader_form, "Unexpected form closure")
             self.in_reader_form = False
@@ -190,8 +212,6 @@ class Archive(HTMLParser):
         body = "".join(self.body)
         if self.capture == "title":
             self.titles.append(body)
-        elif self.capture == "model":
-            self.models.append(json.loads(body))
         else:
             self.scripts.append(script_hash(body))
         self.capture = None
@@ -205,41 +225,36 @@ def inspect(text):
     require(not archive.in_dialog and not archive.in_reader_form and
             archive.reader_fields == {"reader-name": 1, "reader-password": 1} and
             all(archive.ids[id_] == 1 for id_ in ("reader-account", "reader-form", "reader-name",
-                                                  "reader-password", "reader-submit", "today-query")),
+                                                  "reader-password", "reader-submit")),
             "The reader dialog needs one username and one empty password field")
     require(all(archive.sections[key] == 1 for key in SECTIONS), "Archive sections missing or duplicated")
-    require(len(archive.models) == 1 and len(archive.scripts) >= 2, "Missing inline application or content")
-    model = archive.models[0]
-    for group in ("history", "today"):
-        items = model[group]
-        require(isinstance(items, list) and items, f"Missing data: {group}")
-        ids = [item["id"] for item in items]
-        require(len(set(ids)) == len(ids) and all(archive.ids["entry-" + i] == 1 for i in ids),
-                f"Entry records do not match rendered {group}")
-        require(all(item.get("name") and item.get("outcome") for item in items), f"Incomplete {group} records")
-    history_ids = {item["id"] for item in model["history"]}
-    require(model["edges"] and all(a in history_ids and b in history_ids for a,b,_ in model["edges"]),
-            "Invalid technology tree")
-    require(model["annual"] and sum(row["selected"] for row in model["annual"]) == len(history_ids),
-            "Annual counts do not match history")
-    require(archive.ids["chart-shell"] == 1 and archive.ids["tech-board"] == 1 and
-            archive.ids["archive-maintenance"] == 1 and archive.classes["app-card"] == 8 and
-            archive.classes["topic-page"] > 0 and archive.classes["feed-groups"] == 1,
-            "Archive is incomplete")
+    require(archive.guest_html == archive.guest_body == 1, "Expected a single guest document")
+    require(archive.articles["apps"] == 4 and archive.classes["app-card"] == 4,
+            "Guest applications must be exactly the first four")
+    require(archive.articles["history"] == archive.articles["today"] == 3 and archive.classes["guest-entry"] == 6,
+            "Guest history and progress lists must each contain three entries")
+    require(archive.articles["updates"] == 3 and archive.classes["guest-feeds"] == 1,
+            "Expected one guest feed card per publisher")
+    require(archive.ids["tech-board"] == 1 and archive.classes["tech-node"] and archive.classes["tech-edge"]
+            and archive.ids["history-list"] == archive.ids["today-list"] == archive.ids["preview-privacy"] == 1,
+            "Guest tree, preview lists or privacy notice missing")
+    require(not any(archive.ids[ident] for ident in ("archive-data","archive-maintenance","history-sort","today-query"))
+            and not any(archive.classes[c] for c in ("entry-body","topic-page","topic-timeline","app-summary","app-question")),
+            "Member-only content found in the guest preview")
     return archive
 
 
 def policy():
     scripts = " ".join("'" + item + "'" for item in APPROVED_SCRIPTS)
     return ("default-src 'none'; script-src " + scripts + "; style-src 'unsafe-inline'; "
-            "img-src data:; font-src data:; connect-src " + VISITS_URL + " " + ACCOUNT_URL +
+            "img-src data:; font-src data:; connect-src " + VISITS_URL + " " + ACCOUNT_URL + " " + READER_CONTENT_URL +
             "; form-action 'none'; base-uri 'none'")
 
 
 def prepare(text):
     text = MirrorMarkup(text).cleaned()
     page = inspect(text)
-    require(tuple(page.scripts) == APPROVED_SCRIPTS, "Inline program changed; review its source and digest")
+    require(tuple(page.scripts) == PREVIEW_SCRIPTS, "Guest program changed; review the account client and its digest")
     csp = policy()
     charset = '<meta charset="utf-8">'
     require(text.count(charset) == 1, "Missing unique encoding declaration")
@@ -314,7 +329,7 @@ def main():
             name.unlink(missing_ok=True)
     current = path.read_text(encoding="utf-8")
     require(current == prepare(current), "Repository snapshot must include only approved scripts and one mirror policy")
-    print("Validated the archive, owner-only account controls, separate empty report shell and scoped CSPs.")
+    print("Validated the guest-only 4/3/3 archive, mandatory member sign-in, separate empty admin shell and scoped CSPs.")
 
 
 if __name__ == "__main__":
