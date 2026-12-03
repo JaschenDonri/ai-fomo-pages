@@ -15,6 +15,8 @@ from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_ope
 PUBLIC = Path(__file__).resolve().parent / "public"
 ORIGIN = "https://what-remains-ai-archive.closedcity5.chatgpt.site/"
 VISITS_URL = ORIGIN + "api/visits"
+ACCOUNT_URL = ORIGIN + "api/account"
+OWNER_URL = ORIGIN + "admin/visits"
 TITLE = "AI FOMO 减压站 · AI 进展档案"
 SECTIONS = {"rules", "history", "today", "topics", "apps", "updates"}
 MAX_BYTES = 6 * 1024 * 1024
@@ -24,7 +26,7 @@ APPROVED_SCRIPTS = (
     "sha256-/f9aqiTZ2H6wnx2U1TD2SQh9TCHNcv2G172DpWWFM/M=",
     "sha256-5ly8ANg3Rtz6SQH1BkSQ10sWHnS4RHwHqxCpwwwgguE=",
     "sha256-Jqv7bXRFUAXUPP9XhwC4cggsq2XROCKNZqxoB3RcbEQ=",
-    "sha256-wGbWnt0kj/Xo9H/A2L42I3sDPWK/J0dPUg7AgyJnGMI=",
+    "sha256-DPSWNwB+AdjyyTJly3Hc7Dfkw19VCLu4vOIBQmoNHxY=",
 )
 
 
@@ -100,22 +102,47 @@ class Archive(HTMLParser):
         self.titles = []
         self.models = []
         self.policy = []
+        self.in_footer = False
+        self.footer_href = None
+        self.footer_label = []
+        self.owner_links = []
+        self.in_dialog = False
+        self.in_reader_form = False
+        self.reader_fields = Counter()
         self.capture = None
         self.body = []
         self.feed(text)
         self.close()
 
     def handle_starttag(self, tag, attrs):
+        require(len(attrs) == len(dict(attrs)), f"Duplicate attributes on {tag}")
         attrs = dict(attrs)
         ident = attrs.get("id", "")
         self.ids[ident] += 1
         if tag == "section" and ident:
             self.sections[ident] += 1
         self.classes.update((attrs.get("class") or "").split())
-        require(tag not in {"base", "iframe", "frame", "object", "embed", "form"},
+        if tag == "footer":
+            self.in_footer = "foot" in (attrs.get("class") or "").split()
+        if tag == "a" and self.in_footer:
+            self.footer_href = attrs.get("href")
+            self.footer_label = []
+        require(tag not in {"base", "iframe", "frame", "object", "embed", "textarea"},
                 f"Unexpected element: {tag}")
-        require(not any(k.startswith("on") or k in {"srcdoc", "action", "formaction", "ping"} for k in attrs),
+        require(not any(k.startswith("on") or k.startswith("form") or k in {"srcdoc", "action", "ping"} for k in attrs),
                 "Unexpected inline handler or form target")
+        if tag == "dialog":
+            require(not self.in_dialog and ident == "reader-account", "Unexpected account dialog")
+            self.in_dialog = True
+        if tag == "form":
+            require(self.in_dialog and not self.in_reader_form and attrs == {"id": "reader-form"},
+                    "Only the actionless reader-account form is allowed")
+            self.in_reader_form = True
+        if self.in_reader_form:
+            require(tag in {"form", "label", "input", "p", "button"}, "Unexpected reader form content")
+            if tag == "button":
+                require(ident == "reader-submit" and attrs.get("type") == "submit",
+                        "Unexpected reader form control")
         for key in ("src", "srcset", "poster", "xlink:href", "href"):
             if key not in attrs:
                 continue
@@ -130,7 +157,16 @@ class Archive(HTMLParser):
                     "Unexpected page policy or navigation")
             self.policy.append(attrs["content"])
         if tag == "input":
-            require(attrs.get("type") == "search", "Unexpected login or input field")
+            if self.in_reader_form:
+                expected = {"reader-name": ("text", "username"), "reader-password": ("password", "current-password")}
+                require(ident in expected and expected[ident] == (attrs.get("type"), attrs.get("autocomplete"))
+                        and set(attrs) <= {"id", "type", "autocomplete", "required", "maxlength", "minlength",
+                                           "autocapitalize", "spellcheck"}
+                        and "required" in attrs, "Unexpected or prepopulated reader login field")
+                self.reader_fields[ident] += 1
+            else:
+                require(not self.in_dialog and ident == "today-query" and attrs.get("type") == "search",
+                        "Unexpected input outside the reader form")
         if tag in ("title", "script"):
             self.capture = tag
             self.body = []
@@ -141,10 +177,24 @@ class Archive(HTMLParser):
                     require(not attrs, "Unexpected executable script attributes")
 
     def handle_data(self, data):
+        if self.footer_href is not None:
+            self.footer_label.append(data)
         if self.capture:
             self.body.append(data)
 
     def handle_endtag(self, tag):
+        if tag == "form":
+            require(self.in_reader_form, "Unexpected form closure")
+            self.in_reader_form = False
+        if tag == "dialog":
+            require(self.in_dialog and not self.in_reader_form, "Mismatched reader form")
+            self.in_dialog = False
+        if tag == "a" and self.footer_href is not None:
+            if "".join(self.footer_label).strip() == "站主后台":
+                self.owner_links.append(self.footer_href)
+            self.footer_href = None
+        if tag == "footer":
+            self.in_footer = False
         if tag not in ("title", "script") or not self.capture:
             return
         body = "".join(self.body)
@@ -160,6 +210,12 @@ class Archive(HTMLParser):
 def inspect(text):
     archive = Archive(text)
     require(archive.titles == [TITLE], "Homepage title does not match")
+    require(archive.owner_links == [OWNER_URL], "Footer needs one direct link to the protected owner dashboard")
+    require(not archive.in_dialog and not archive.in_reader_form and
+            archive.reader_fields == {"reader-name": 1, "reader-password": 1} and
+            all(archive.ids[id_] == 1 for id_ in ("reader-account", "reader-form", "reader-name",
+                                                  "reader-password", "reader-submit", "today-query")),
+            "The reader dialog needs one username and one empty password field")
     require(all(archive.sections[key] == 1 for key in SECTIONS), "Archive sections missing or duplicated")
     require(len(archive.models) == 1 and len(archive.scripts) >= 2, "Missing inline application or content")
     model = archive.models[0]
@@ -185,7 +241,8 @@ def inspect(text):
 def policy():
     scripts = " ".join("'" + item + "'" for item in APPROVED_SCRIPTS)
     return ("default-src 'none'; script-src " + scripts + "; style-src 'unsafe-inline'; "
-            "img-src data:; font-src data:; connect-src " + VISITS_URL + "; form-action 'none'; base-uri 'none'")
+            "img-src data:; font-src data:; connect-src " + VISITS_URL + " " + ACCOUNT_URL +
+            "; form-action 'none'; base-uri 'none'")
 
 
 def prepare(text):
@@ -243,7 +300,7 @@ def main():
             name.unlink(missing_ok=True)
     current = path.read_text(encoding="utf-8")
     require(current == prepare(current), "Repository snapshot must include only approved scripts and one mirror policy")
-    print("Validated six archive sections, approved scripts and the visits-only connect policy.")
+    print("Validated six archive sections, the empty reader form, pinned scripts and both allowed API paths.")
 
 
 if __name__ == "__main__":
