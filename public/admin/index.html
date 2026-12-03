@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-VmM576MRnlflUQzQc2RPKEM8d04mpTGSLQRMIeequt0='; style-src 'sha256-08BlSlepkCO2iWTyG+3Ni2Cyta8IRucwbL0fPNTepc0='; connect-src https://what-remains-ai-archive.closedcity5.chatgpt.site/api/reader-admin; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-KnfTz8uXfHKGCDm+Afd+6ViEIaoW6WXy5izjqcbAMNw='; style-src 'sha256-ySVnqHmE8pWWr+Ae6b39SGz3qWZN1IFo3tgPIUH+toM='; connect-src https://what-remains-ai-archive.closedcity5.chatgpt.site/api/reader-admin; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex, nofollow, noarchive">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -21,8 +21,26 @@ section.block{margin:26px 0}section.block>h2{margin-bottom:10px}table{width:100%
 details{border-top:1px solid var(--line);padding:8px 0}summary{cursor:pointer}summary:focus-visible{outline-offset:0}.person summary{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px}.person summary::before{content:'▸';color:var(--mint)}.person[open] summary::before{content:'▾'}.who{font-weight:600;flex:1 1 240px;overflow-wrap:anywhere}
 .person-summary,.person p,.pager span,.note{font-size:14px;color:var(--muted)}.person p{margin-top:4px}.breakdown{margin:8px 0;padding:4px 12px;border-left:2px solid var(--line)}.pager{margin-top:12px;align-items:center}.note{margin-top:12px}
 @media(max-width:620px){.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.filters{gap:8px}.filters label{min-width:6rem}.filters select{max-width:100%}.person summary{gap:4px 8px}.person-summary{flex-basis:100%;padding-left:18px}th,td{padding:6px 2px;font-size:12px}}
+.report-chart{margin:0;padding:clamp(12px,2.4vw,22px);background:var(--panel);border:1px solid var(--line);border-radius:6px}
+.chart-legend,.source-labels{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:8px 22px}
+.chart-legend{margin-bottom:12px}.chart-legend li,.source-name{display:flex;align-items:center;gap:8px}
+.key{display:inline-block;width:18px;height:0;border-top:3px solid #65dcc8}.key.uv{border-color:#91b5ff;border-top-style:dashed}
+.key.sites,.key.pages{width:9px;height:9px;border:0;background:#65dcc8;border-radius:2px}.key.sites{background:#91b5ff}
+.trend-grid{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:9px;align-items:stretch}
+.axis-ticks{display:flex;flex-direction:column;align-items:end;justify-content:space-between;line-height:16px;font-size:13px}
+.trend-plot{display:block;width:100%;height:176px;overflow:visible}.axis-ticks,.bar-head,.chart-legend,.source-labels small,.chart-empty{color:var(--muted)}
+.grid-line,.series,.dot{vector-effect:non-scaling-stroke}.grid-line{stroke:#30424e;stroke-width:1}.series{fill:none;stroke-width:2.5}
+.series.pv,.dot.pv{stroke:#65dcc8}.series.uv,.dot.uv{stroke:#91b5ff}.series.uv{stroke-dasharray:5 4}.dot{stroke-linecap:round;stroke-width:4}.dot.pv{stroke-width:6}.hover-band{fill:transparent}
+.date-axis{grid-column:2;width:100%;height:22px;overflow:visible;fill:var(--muted);font-size:13px}
+.chart-data{border:0}.chart-data summary{color:var(--mint);padding:4px 0;width:fit-content}.table-scroll{width:100%;overflow:auto}
+.module-bars{display:grid;align-items:center;gap:8px 10px;grid-template-columns:4.6em minmax(0,1fr) minmax(5em,7.8em)}.bar-row{display:contents}.bar-legend .key{border-top-style:solid}.ip-code{display:block;color:var(--muted);font:13px/1.6 ui-monospace,monospace}
+.bar-head,.source-labels small{font-size:13px}.bar-head>span:last-child,.bar-values{text-align:right;font-variant-numeric:tabular-nums}
+.bar-axis{display:flex;justify-content:space-between}.pair-bars{width:100%;height:18px}.bar-track{fill:#22313d}.bar-fill.pv,.bar-fill.pages{fill:#65dcc8}.bar-fill.uv,.bar-fill.sites{fill:#91b5ff}
+.source-bar{display:block;width:100%;height:16px;border-radius:3px;overflow:hidden;margin-bottom:12px}.source-labels li{display:grid;grid-template-columns:auto auto;align-items:baseline;gap:1px 12px}.source-labels small{grid-column:1/-1}
+.chart-empty{padding:4px 0}.chart-empty+.module-bars{margin-top:12px}.bar-values{overflow-wrap:anywhere}
+@media(max-width:520px){.report-chart{padding:12px}.module-bars{gap:8px 6px;grid-template-columns:4.2em minmax(0,1fr) 5.5em}.chart-legend,.bar-row{font-size:14px}}
 </style>
-<script defer src="report.js" integrity="sha256-VmM576MRnlflUQzQc2RPKEM8d04mpTGSLQRMIeequt0="></script>
+<script defer src="report.js" integrity="sha256-KnfTz8uXfHKGCDm+Afd+6ViEIaoW6WXy5izjqcbAMNw="></script>
 </head>
 <body>
 <main>
