@@ -26,7 +26,7 @@ APPROVED_SCRIPTS = (
     "sha256-/f9aqiTZ2H6wnx2U1TD2SQh9TCHNcv2G172DpWWFM/M=",
     "sha256-5ly8ANg3Rtz6SQH1BkSQ10sWHnS4RHwHqxCpwwwgguE=",
     "sha256-Jqv7bXRFUAXUPP9XhwC4cggsq2XROCKNZqxoB3RcbEQ=",
-    "sha256-DPSWNwB+AdjyyTJly3Hc7Dfkw19VCLu4vOIBQmoNHxY=",
+    "sha256-t4bkh/QDbuqAOse8M0t+cHgpgscRegx8cH//uSSMT+o=",
 )
 
 
